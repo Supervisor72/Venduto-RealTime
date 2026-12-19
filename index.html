@@ -82,16 +82,6 @@
   .btn-sec{background:var(--card);border:1px solid var(--border);color:var(--text)}
   .btn:active{transform:scale(.985)}
   .btn:focus-visible,.back:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
-  .mrow{display:grid;grid-template-columns:34px 1fr auto;align-items:center;gap:8px;padding:8px 0;font-size:15px}
-  .mrow + .mrow{border-top:1px solid var(--border)}
-  .mrow .pos{font:700 14px 'DM Mono',monospace;color:var(--muted);text-align:center}
-  .mrow .nm{font-weight:700}
-  .mrow.mine .nm{color:var(--gold)}
-  .mrow .nm small{display:block;font:400 12px 'DM Mono',monospace;color:var(--muted);margin-top:2px}
-  .mrow .vv{text-align:right;font:500 15px 'DM Mono',monospace}
-  .mrow .vv small{display:block;font-size:12px;margin-top:2px}
-  .up{color:#3ccf7a} .dn{color:#ff6b6b} .nd{color:var(--muted)}
-  .mfoot{margin-top:10px;font-size:12.5px;color:var(--muted);line-height:1.45}
   .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
   .grid2 .btn{margin:0}
 
@@ -124,29 +114,11 @@
       <b>Solo i miei 6</b>
       <small>Civitanova, Fano, Macerata, Monsano, Osimo, Pesaro</small>
     </button>
-    <button class="choice" id="meseBtn">
+    <button class="choice" data-mode="mese">
       <b>📈 Classifica mese realtime</b>
-      <small>Tutta la rete: mese netto + venduto di oggi, con delta vs 2025</small>
+      <small id="meseInfo">Inserisci il venduto del mese dei PDV della rete e invia la classifica</small>
     </button>
   </section>
-
-  <!-- CLASSIFICA MESE (vista a parte, sempre tutta la rete) -->
-  <div id="meseView" class="hidden">
-    <div class="modebar">
-      <span class="pill">Classifica mese · tutta la rete</span>
-      <button class="switch" id="meseBack">Cambia scelta</button>
-    </div>
-    <section class="card">
-      <h2>Classifica mese realtime · netto IVA</h2>
-      <div id="meseRows"></div>
-      <div class="mfoot" id="meseFoot"></div>
-    </section>
-    <button class="btn btn-tg" id="meseTg">✈️ Apri Telegram e invia</button>
-    <div class="grid2">
-      <button class="btn btn-sec" id="meseCopy">Copia messaggio</button>
-      <button class="btn btn-sec" id="meseReload">Aggiorna</button>
-    </div>
-  </div>
 
   <!-- COMPILAZIONE -->
   <div id="form" class="hidden">
@@ -156,11 +128,11 @@
     </div>
 
     <section class="card">
-      <h2>Venduto in migliaia: scrivi 12 per € 12.000, 12,5 per € 12.500</h2>
+      <h2 id="hint">Venduto in migliaia: scrivi 12 per € 12.000, 12,5 per € 12.500</h2>
       <input class="search hidden" id="search" type="search" placeholder="Cerca PDV…" autocomplete="off">
       <div class="count" id="count"></div>
       <div id="rows"></div>
-      <label class="toggle"><input type="checkbox" id="rank" checked> Ordina il messaggio dal PDV con più venduto</label>
+      <label class="toggle" id="rankWrap"><input type="checkbox" id="rank" checked> Ordina il messaggio dal PDV con più venduto</label>
     </section>
 
     <section class="card">
@@ -174,7 +146,6 @@
     </section>
 
     <button class="btn btn-tg" id="sendTg">✈️ Apri Telegram e invia</button>
-
     <div class="grid2">
       <button class="btn btn-sec" id="copy">Copia messaggio</button>
       <button class="btn btn-sec" id="reset">Azzera valori</button>
@@ -200,12 +171,13 @@
   const PDV_MIEI = ["Civitanova","Fano","Macerata","Monsano","Osimo","Pesaro"];
 
   const sortIt = a => a.slice().sort((x,y)=> x.localeCompare(y,"it",{sensitivity:"base"}));
-  const LISTE = { all: sortIt(PDV_TUTTI), mine: sortIt(PDV_MIEI) };
+  const LISTE = { all: sortIt(PDV_TUTTI), mine: sortIt(PDV_MIEI), mese: sortIt(PDV_TUTTI) };
+  // Il venduto del mese è salvato a parte, così non si mescola con quello di oggi
+  const bucket = () => mode==="mese" ? (store.m = store.m || {}) : store.v;
 
   const KEY = "dml_venduto_rete_v1";
   const $ = id => document.getElementById(id);
-  const mil = n => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-  const eur = n => "€ " + mil(n);
+  const eur = n => "€ " + String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
   const slug = p => p.normalize("NFD").replace(/[^\w]/g,"_");
   let mode = null;
 
@@ -214,7 +186,8 @@
     v = String(v||"").trim().replace(/[€\s]/g,"").replace(",",".");
     if(!v) return null;
     const n = parseFloat(v);
-    return isNaN(n) ? null : Math.round(n*1000);
+    if(isNaN(n)) return null;
+    return n >= 10000 ? Math.round(n) : Math.round(n*1000);   // se scrivi l'importo intero (es. 439839) lo prendo così
   }
 
   function load(){ try{ return JSON.parse(localStorage.getItem(KEY))||{}; }catch(e){ return {}; } }
@@ -222,6 +195,7 @@
   let store = load(); store.v = store.v || {};
 
   $("allInfo").textContent = `Compili tutti i ${LISTE.all.length} PDV della rete, in ordine alfabetico`;
+  $("meseInfo").textContent = `Inserisci il venduto del mese dei ${LISTE.mese.length} PDV e invia la classifica (senza confronti)`;
 
   function nowParts(){
     const d = new Date();
@@ -234,21 +208,24 @@
   function renderRows(){
     const list = LISTE[mode];
     $("rows").innerHTML = list.map(p => `
-      <div class="row ${mode==="all" && PDV_MIEI.includes(p) ? "mine":""}" data-name="${p.toLowerCase()}">
+      <div class="row ${mode!=="mine" && PDV_MIEI.includes(p) ? "mine":""}" data-name="${p.toLowerCase()}">
         <label for="v_${slug(p)}">${p}</label>
         <div class="field"><span>€</span><em>mila</em>
-          <input id="v_${slug(p)}" data-pdv="${p}" inputmode="decimal" autocomplete="off" placeholder="0" value="${store.v[p]??""}">
+          <input id="v_${slug(p)}" data-pdv="${p}" inputmode="decimal" autocomplete="off" placeholder="0" value="${bucket()[p]??""}">
         </div>
       </div>`).join("");
   }
 
   function startMode(m){
     mode = m;
-    meseOn = false; $("meseView").classList.add("hidden");
     $("chooser").classList.add("hidden");
     $("form").classList.remove("hidden");
-    $("modeLabel").textContent = m==="all" ? `Tutti i PDV (${LISTE.all.length})` : "I miei 6 PDV";
-    $("search").classList.toggle("hidden", m!=="all");
+    $("modeLabel").textContent = m==="all" ? `Tutti i PDV (${LISTE.all.length})` : m==="mese" ? "📈 Classifica mese" : "I miei 6 PDV";
+    $("search").classList.toggle("hidden", m==="mine");
+    $("rankWrap").classList.toggle("hidden", m==="mese");
+    $("hint").textContent = m==="mese"
+      ? "Venduto del mese: scrivi 439,8 per € 439.800 oppure l'importo intero (439839)"
+      : "Venduto in migliaia: scrivi 12 per € 12.000, 12,5 per € 12.500";
     $("search").value = "";
     renderRows();
     refresh();
@@ -257,10 +234,11 @@
 
   function buildMessage(){
     const {data, ora} = nowParts();
-    const rank = $("rank").checked;
-    let list = LISTE[mode].map(p => ({p, v: parse(store.v[p])}));
+    const rank = mode==="mese" ? true : $("rank").checked;
+    const B = bucket();
+    let list = LISTE[mode].map(p => ({p, v: parse(B[p])}));
     const compilati = list.filter(x => x.v!==null).length;
-    if(mode==="all") list = list.filter(x => x.v!==null);      // nella rete escludo i PDV vuoti
+    if(mode!=="mine") list = list.filter(x => x.v!==null);      // nella rete escludo i PDV vuoti
     if(rank) list = list.slice().sort((a,b)=> (b.v??-1)-(a.v??-1));
 
     const medals = [0x1F947,0x1F948,0x1F949].map(c => String.fromCodePoint(c));
@@ -269,12 +247,14 @@
       if(x.v===null) return `▫️ ${x.p}: —`;
       pos++;
       let m = "▪️";
-      if(rank) m = pos<=3 ? medals[pos-1] : (mode==="all" ? `${pos}.` : "▪️");
-      const star = (mode==="all" && PDV_MIEI.includes(x.p)) ? " ⭐" : "";
-      return `${m} ${x.p}: ${eur(x.v)}${star}`;
+      if(mode==="mese") m = pos<=3 ? medals[pos-1] : "▪️";
+      else if(rank) m = pos<=3 ? medals[pos-1] : (mode==="all" ? `${pos}.` : "▪️");
+      const star = (mode!=="mine" && PDV_MIEI.includes(x.p)) ? " ⭐" : "";
+      const nome = mode==="mese" ? `${pos}° ${x.p}` : x.p;
+      return `${m} ${nome}: ${eur(x.v)}${star}`;
     });
 
-    const titolo = mode==="all" ? "📊 VENDUTO RETE PDV TRONY" : "📊 VENDUTO PDV TRONY DIEGO";
+    const titolo = mode==="all" ? "📊 VENDUTO RETE PDV TRONY" : mode==="mese" ? "📈 CLASSIFICA MESE PDV TRONY" : "📊 VENDUTO PDV TRONY DIEGO";
     let msg = `${titolo}\n📅 ${data} · 🕒 ore ${ora}\n\n${lines.join("\n") || "Nessun valore inserito"}`;
     const note = $("note").value.trim();
     if(note) msg += `\n\n📝 ${note}`;
@@ -288,90 +268,6 @@
     $("count").textContent = `Compilati ${compilati} di ${LISTE[mode].length}`;
     store.note = $("note").value; store.rank = $("rank").checked;
     save(store);
-    renderMese();
-  }
-
-  // ===== CLASSIFICA MESE IN TEMPO REALE =====
-  // Base del mese (AC netto 2026 fino a ieri + AP 2025 stesso periodo) letta dalla pagina Giro Trony,
-  // la stessa che aggiorni ogni mattina: qui non c'è niente da aggiornare a mano.
-  const GIRO_URL = "https://supervisor72.github.io/Gp_RealTime/giro/index.html";
-  const IVA = 1.22;
-  let BASE_MESE = null, meseOn = false;
-
-  async function caricaBase(){
-    const r = await fetch(GIRO_URL + "?t=" + Date.now(), {cache:"no-store"});
-    if(!r.ok) throw new Error("HTTP " + r.status);
-    const s = await r.text();
-    const m = s.match(/const DATI=(\{.*?\});\n/);
-    if(!m) throw new Error("dati non trovati");
-    const D = JSON.parse(m[1]);
-    const d = new Date(), oggiK = d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
-    const keys = Object.keys(D).sort();
-    const k = D[oggiK] ? oggiK : (keys.filter(x => x <= oggiK).pop() || keys[keys.length-1]);
-    let ac = D[k].ac, acAl = D[k].acAl;
-    for(let i = keys.indexOf(k)-1; !ac && i >= 0; i--) if(D[keys[i]].ac){ ac = D[keys[i]].ac; acAl = D[keys[i]].acAl; }
-    const ap = Object.assign({}, D[k].ap || {});
-    const nd = s.match(/const NO_DELTA=(\{.*?\});/);   // PDV in apertura: niente confronto 2025
-    if(nd){ try{ (JSON.parse(nd[1].replace(/'/g,'"'))[k.slice(0,7)] || []).forEach(n => delete ap[n]); }catch(e){} }
-    BASE_MESE = { k, oggi: k === oggiK, ac: ac || {}, ap, acAl, apAl: D[k].apAl };
-  }
-
-  const eurS = n => (n >= 0 ? "+" : "−") + mil(Math.abs(n));
-  function meseRows(){
-    const B = BASE_MESE;
-    return LISTE.all.filter(p => B.ac[p] != null).map(p => {
-      const og = parse(store.v[p]);
-      const t = og != null ? og/IVA : 0;
-      const tot = B.ac[p] + t;
-      const ap = B.ap[p];
-      return { p, tot, og, d: ap ? tot - ap : null };
-    }).sort((a,b) => b.tot - a.tot);
-  }
-
-  function buildMese(){
-    const {data, ora} = nowParts();
-    const B = BASE_MESE, R = meseRows();
-    const medals = [0x1F947,0x1F948,0x1F949].map(c => String.fromCodePoint(c));
-    const lines = R.map((x,i) => {
-      const m = i < 3 ? medals[i] : "▪️";
-      const star = PDV_MIEI.includes(x.p) ? " ⭐" : "";
-      const dl = x.d == null ? " (nuovo, senza 2025)" : ` (${x.d >= 0 ? "🟢" : "🔴"} ${eurS(x.d)} vs 2025)`;
-      return `${m} ${i+1}° ${x.p}: ${eur(x.tot)}${dl}${star}`;
-    });
-    const titolo = "📈 CLASSIFICA MESE PDV TRONY";
-    const msg = `${titolo}\n📅 ${data} · 🕒 ore ${ora}\nNetto IVA: mese al ${B.acAl} + venduto di oggi\n\n${lines.join("\n")}`;
-    return {msg, R};
-  }
-
-  function renderMese(){
-    if(!meseOn || !BASE_MESE) return;
-    const B = BASE_MESE, {R} = buildMese();
-    $("meseRows").innerHTML = R.map((x,i) => `
-      <div class="mrow ${PDV_MIEI.includes(x.p) ? "mine":""}">
-        <span class="pos">${i+1}°</span>
-        <span class="nm">${x.p}<small>${x.og != null ? "oggi " + eur(Math.round(x.og/IVA)) + " netto" : "oggi: —"}</small></span>
-        <span class="vv">${eur(x.tot)}<small class="${x.d == null ? "nd" : x.d >= 0 ? "up" : "dn"}">${x.d == null ? "senza 2025" : eurS(x.d) + " vs 2025"}</small></span>
-      </div>`).join("");
-    $("meseFoot").textContent = `Mese = venduto netto al ${B.acAl} (Power BI) + venduto di oggi inserito in "Tutti i PDV" diviso 1,22 (PDV senza venduto di oggi: solo mese fino a ieri). ★ = tuoi PDV. A destra il delta in € vs 2025 (01–${B.apAl}/2025).`
-      + (B.oggi ? "" : ` ⚠️ Base di oggi non ancora caricata: uso quella del ${B.k.slice(8)}/${B.k.slice(5,7)}, il delta può non essere allineato.`);
-  }
-
-  async function apriMese(forza){
-    meseOn = true; mode = null;
-    $("chooser").classList.add("hidden"); $("form").classList.add("hidden"); $("meseView").classList.remove("hidden");
-    window.scrollTo(0,0);
-    if(!BASE_MESE || forza){
-      $("meseRows").innerHTML = ""; $("meseFoot").textContent = "Carico i dati del mese…";
-      try{ await caricaBase(); }
-      catch(e){ $("meseFoot").textContent = "Non riesco a leggere i dati del mese dalla pagina Giro Trony. Riprova tra poco."; return; }
-    }
-    renderMese();
-  }
-
-  function apriTelegram(msg){
-    const txt = encodeURIComponent(msg);
-    const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
-    window.location.href = isMobile ? "tg://msg?text=" + txt : "https://t.me/share/url?url=" + txt;
   }
 
   function tick(){ const {data, ora} = nowParts(); $("clock").textContent = `${data} · ore ${ora}`; }
@@ -382,14 +278,14 @@
   }
 
   // Eventi
-  document.querySelectorAll(".choice[data-mode]").forEach(b => b.addEventListener("click", () => startMode(b.dataset.mode)));
+  document.querySelectorAll(".choice").forEach(b => b.addEventListener("click", () => startMode(b.dataset.mode)));
   $("changeMode").addEventListener("click", () => {
     mode = null; $("form").classList.add("hidden"); $("chooser").classList.remove("hidden"); window.scrollTo(0,0);
   });
 
   $("rows").addEventListener("input", e => {
     const p = e.target.dataset.pdv; if(!p) return;
-    store.v[p] = e.target.value; refresh();
+    bucket()[p] = e.target.value; refresh();
   });
   $("note").addEventListener("input", refresh);
   $("rank").addEventListener("change", refresh);
@@ -402,21 +298,9 @@
   $("sendTg").addEventListener("click", () => {
     const {msg} = buildMessage();                 // data e ora prese al momento dell'invio
     $("preview").textContent = msg;
-    apriTelegram(msg);
-  });
-
-  $("meseBtn").addEventListener("click", () => apriMese(false));
-  $("meseReload").addEventListener("click", () => { apriMese(true); toast("Classifica aggiornata"); });
-  $("meseBack").addEventListener("click", () => {
-    meseOn = false; $("meseView").classList.add("hidden"); $("chooser").classList.remove("hidden"); window.scrollTo(0,0);
-  });
-  $("meseTg").addEventListener("click", () => { if(BASE_MESE) apriTelegram(buildMese().msg); });
-  $("meseCopy").addEventListener("click", async () => {
-    if(!BASE_MESE) return;
-    const {msg} = buildMese();
-    try{ await navigator.clipboard.writeText(msg); }
-    catch(e){ const ta=document.createElement("textarea"); ta.value=msg; document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove(); }
-    toast("Classifica mese copiata");
+    const txt = encodeURIComponent(msg);
+    const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+    window.location.href = isMobile ? "tg://msg?text=" + txt : "https://t.me/share/url?url=" + txt;
   });
 
   $("copy").addEventListener("click", async () => {
@@ -427,9 +311,9 @@
   });
 
   $("reset").addEventListener("click", () => {
-    const testo = mode==="all" ? "Azzerare i valori di TUTTI i PDV?" : "Azzerare i valori dei tuoi 6 PDV?";
+    const testo = mode==="all" ? "Azzerare i valori di TUTTI i PDV?" : mode==="mese" ? "Azzerare il venduto del mese di tutti i PDV?" : "Azzerare i valori dei tuoi 6 PDV?";
     if(!confirm(testo)) return;
-    LISTE[mode].forEach(p => delete store.v[p]);
+    const B = bucket(); LISTE[mode].forEach(p => delete B[p]);
     $("note").value = "";
     renderRows(); refresh(); toast("Valori azzerati");
   });
