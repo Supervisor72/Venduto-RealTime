@@ -66,6 +66,11 @@
   .field em{position:absolute;right:12px;top:50%;transform:translateY(-50%);color:var(--muted);font:400 15px 'DM Mono',monospace;font-style:normal}
   .field input{width:100%;background:var(--input);border:1px solid var(--input-border);border-radius:10px;
     color:var(--text);font:500 17px 'DM Mono',monospace;padding:11px 52px 11px 28px;text-align:right;outline:none}
+  .field.pct{display:grid;grid-template-columns:46px 1fr;gap:6px}
+  .field.pct input{padding:11px 32px 11px 8px}
+  .sgn{background:var(--input);border:1px solid var(--input-border);border-radius:10px;color:var(--muted);font:700 20px 'DM Mono',monospace;cursor:pointer;padding:0}
+  .sgn.neg{color:#ff7b72;border-color:#ff7b72}
+  .sgn:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
   textarea{width:100%;background:var(--input);border:1px solid var(--input-border);border-radius:10px;color:var(--text);
     font:400 15px 'DM Sans',sans-serif;padding:11px 12px;resize:vertical;min-height:60px;outline:none}
   input:focus,textarea:focus{border-color:var(--gold);box-shadow:0 0 0 3px rgba(232,184,75,.18)}
@@ -117,6 +122,10 @@
     <button class="choice" data-mode="mese">
       <b>📈 Classifica mese realtime</b>
       <small id="meseInfo">Inserisci il venduto del mese dei PDV della rete e invia la classifica</small>
+    </button>
+    <button class="choice" data-mode="delta">
+      <b>⚡ Delta mese % live</b>
+      <small id="deltaInfo">Inserisci il delta % del mese dei PDV e invia la classifica</small>
     </button>
   </section>
 
@@ -170,10 +179,14 @@
   // ===== I MIEI PDV =====
   const PDV_MIEI = ["Civitanova","Fano","Macerata","Monsano","Osimo","Pesaro"];
 
+  // ===== PDV SENZA ANNO PRECEDENTE (fuori dal delta mese %) =====
+  const PDV_SENZA_2025 = ["Perugia","Roma"];
+
   const sortIt = a => a.slice().sort((x,y)=> x.localeCompare(y,"it",{sensitivity:"base"}));
-  const LISTE = { all: sortIt(PDV_TUTTI), mine: sortIt(PDV_MIEI), mese: sortIt(PDV_TUTTI) };
-  // Il venduto del mese è salvato a parte, così non si mescola con quello di oggi
-  const bucket = () => mode==="mese" ? (store.m = store.m || {}) : store.v;
+  const LISTE = { all: sortIt(PDV_TUTTI), mine: sortIt(PDV_MIEI), mese: sortIt(PDV_TUTTI),
+    delta: sortIt(PDV_TUTTI.filter(p => !PDV_SENZA_2025.includes(p))) };
+  // Venduto del mese e delta sono salvati a parte, così non si mescolano con il venduto di oggi
+  const bucket = () => mode==="mese" ? (store.m = store.m || {}) : mode==="delta" ? (store.d = store.d || {}) : store.v;
 
   const KEY = "dml_venduto_rete_v1";
   const $ = id => document.getElementById(id);
@@ -190,12 +203,22 @@
     return n >= 10000 ? Math.round(n) : Math.round(n*1000);   // se scrivi l'importo intero (es. 439839) lo prendo così
   }
 
+  // Delta in percentuale: "5,3" = +5,3% · "-2,1" = −2,1%
+  function parsePct(v){
+    v = String(v||"").replace(/[%\s+]/g,"").replace(/[−–]/g,"-").replace(",",".");
+    return /^-?(\d+\.?\d*|\.\d+)$/.test(v) ? parseFloat(v) : null;
+  }
+  const pct = n => (n>0 ? "+" : n<0 ? "−" : "") + String(Math.abs(n)).replace(".",",") + "%";
+  const leggi = v => mode==="delta" ? parsePct(v) : parse(v);
+  const negativo = v => /^\s*[-−–]/.test(v||"");
+
   function load(){ try{ return JSON.parse(localStorage.getItem(KEY))||{}; }catch(e){ return {}; } }
   function save(d){ try{ localStorage.setItem(KEY,JSON.stringify(d)); }catch(e){} }
   let store = load(); store.v = store.v || {};
 
   $("allInfo").textContent = `Compili tutti i ${LISTE.all.length} PDV della rete, in ordine alfabetico`;
   $("meseInfo").textContent = `Inserisci il venduto del mese dei ${LISTE.mese.length} PDV e invia la classifica (senza confronti)`;
+  $("deltaInfo").textContent = `Inserisci il delta % del mese dei ${LISTE.delta.length} PDV e invia la classifica (senza ${PDV_SENZA_2025.join(" e ")})`;
 
   function nowParts(){
     const d = new Date();
@@ -210,9 +233,12 @@
     $("rows").innerHTML = list.map(p => `
       <div class="row ${mode!=="mine" && PDV_MIEI.includes(p) ? "mine":""}" data-name="${p.toLowerCase()}">
         <label for="v_${slug(p)}">${p}</label>
-        <div class="field"><span>€</span><em>mila</em>
+        ${mode==="delta" ? `<div class="field pct">
+          <button type="button" class="sgn ${negativo(bucket()[p])?"neg":""}" data-sgn="${p}" aria-label="Cambia segno ${p}">${negativo(bucket()[p])?"−":"+"}</button>
+          <input id="v_${slug(p)}" data-pdv="${p}" inputmode="decimal" autocomplete="off" placeholder="0,0" value="${(bucket()[p]??"").replace(/^\s*[-−–]/,"")}"><em>%</em>
+        </div>` : `<div class="field"><span>€</span><em>mila</em>
           <input id="v_${slug(p)}" data-pdv="${p}" inputmode="decimal" autocomplete="off" placeholder="0" value="${bucket()[p]??""}">
-        </div>
+        </div>`}
       </div>`).join("");
   }
 
@@ -220,11 +246,12 @@
     mode = m;
     $("chooser").classList.add("hidden");
     $("form").classList.remove("hidden");
-    $("modeLabel").textContent = m==="all" ? `Tutti i PDV (${LISTE.all.length})` : m==="mese" ? "📈 Classifica mese" : "I miei 6 PDV";
+    $("modeLabel").textContent = m==="all" ? `Tutti i PDV (${LISTE.all.length})` : m==="mese" ? "📈 Classifica mese" : m==="delta" ? "⚡ Delta mese % live" : "I miei 6 PDV";
     $("search").classList.toggle("hidden", m==="mine");
-    $("rankWrap").classList.toggle("hidden", m==="mese");
+    $("rankWrap").classList.toggle("hidden", m==="mese" || m==="delta");
     $("hint").textContent = m==="mese"
       ? "Venduto del mese: scrivi 439,8 per € 439.800 oppure l'importo intero (439839)"
+      : m==="delta" ? "Delta % del mese: scrivi 5,3 per +5,3%. Per i negativi tocca il + e diventa −"
       : "Venduto in migliaia: scrivi 12 per € 12.000, 12,5 per € 12.500";
     $("search").value = "";
     renderRows();
@@ -234,12 +261,12 @@
 
   function buildMessage(){
     const {data, ora} = nowParts();
-    const rank = mode==="mese" ? true : $("rank").checked;
+    const rank = (mode==="mese" || mode==="delta") ? true : $("rank").checked;
     const B = bucket();
-    let list = LISTE[mode].map(p => ({p, v: parse(B[p])}));
+    let list = LISTE[mode].map(p => ({p, v: leggi(B[p])}));
     const compilati = list.filter(x => x.v!==null).length;
     if(mode!=="mine") list = list.filter(x => x.v!==null);      // nella rete escludo i PDV vuoti
-    if(rank) list = list.slice().sort((a,b)=> (b.v??-1)-(a.v??-1));
+    if(rank) list = list.slice().sort((a,b)=> (b.v??-Infinity)-(a.v??-Infinity));
 
     const medals = [0x1F947,0x1F948,0x1F949].map(c => String.fromCodePoint(c));
     let pos = 0;
@@ -247,14 +274,14 @@
       if(x.v===null) return `▫️ ${x.p}: —`;
       pos++;
       let m = "▪️";
-      if(mode==="mese") m = pos<=3 ? medals[pos-1] : "▪️";
+      if(mode==="mese" || mode==="delta") m = pos<=3 ? medals[pos-1] : "▪️";
       else if(rank) m = pos<=3 ? medals[pos-1] : (mode==="all" ? `${pos}.` : "▪️");
       const star = (mode!=="mine" && PDV_MIEI.includes(x.p)) ? " ⭐" : "";
-      const nome = mode==="mese" ? `${pos}° ${x.p}` : x.p;
-      return `${m} ${nome}: ${eur(x.v)}${star}`;
+      const nome = (mode==="mese" || mode==="delta") ? `${pos}° ${x.p}` : x.p;
+      return `${m} ${nome}: ${mode==="delta" ? pct(x.v) : eur(x.v)}${star}`;
     });
 
-    const titolo = mode==="all" ? "📊 VENDUTO RETE PDV TRONY" : mode==="mese" ? "📈 CLASSIFICA MESE PDV TRONY" : "📊 VENDUTO PDV TRONY DIEGO";
+    const titolo = mode==="all" ? "📊 VENDUTO RETE PDV TRONY" : mode==="mese" ? "📈 CLASSIFICA MESE PDV TRONY" : mode==="delta" ? "⚡ DELTA MESE % LIVE PDV TRONY" : "📊 VENDUTO PDV TRONY DIEGO";
     let msg = `${titolo}\n📅 ${data} · 🕒 ore ${ora}\n\n${lines.join("\n") || "Nessun valore inserito"}`;
     const note = $("note").value.trim();
     if(note) msg += `\n\n📝 ${note}`;
@@ -285,7 +312,21 @@
 
   $("rows").addEventListener("input", e => {
     const p = e.target.dataset.pdv; if(!p) return;
-    bucket()[p] = e.target.value; refresh();
+    if(mode==="delta"){
+      // se scrivi o incolli il segno, lo sposto sul pulsante
+      const b = e.target.parentNode.querySelector(".sgn");
+      if(/^\s*[-−–+]/.test(e.target.value)){ segno(b, negativo(e.target.value)); e.target.value = e.target.value.replace(/^\s*[-−–+]/,""); }
+      bucket()[p] = (b.classList.contains("neg") ? "-" : "") + e.target.value;
+    } else bucket()[p] = e.target.value;
+    refresh();
+  });
+  function segno(b, neg){ b.classList.toggle("neg", neg); b.textContent = neg ? "−" : "+"; }
+  $("rows").addEventListener("click", e => {
+    const b = e.target.closest(".sgn"); if(!b) return;
+    segno(b, !b.classList.contains("neg"));
+    const i = b.parentNode.querySelector("input");
+    bucket()[b.dataset.sgn] = (b.classList.contains("neg") ? "-" : "") + i.value;
+    refresh(); if(!i.value) i.focus();
   });
   $("note").addEventListener("input", refresh);
   $("rank").addEventListener("change", refresh);
@@ -311,7 +352,7 @@
   });
 
   $("reset").addEventListener("click", () => {
-    const testo = mode==="all" ? "Azzerare i valori di TUTTI i PDV?" : mode==="mese" ? "Azzerare il venduto del mese di tutti i PDV?" : "Azzerare i valori dei tuoi 6 PDV?";
+    const testo = mode==="all" ? "Azzerare i valori di TUTTI i PDV?" : mode==="mese" ? "Azzerare il venduto del mese di tutti i PDV?" : mode==="delta" ? "Azzerare i delta di tutti i PDV?" : "Azzerare i valori dei tuoi 6 PDV?";
     if(!confirm(testo)) return;
     const B = bucket(); LISTE[mode].forEach(p => delete B[p]);
     $("note").value = "";
