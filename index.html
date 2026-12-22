@@ -66,6 +66,8 @@
   .field em{position:absolute;right:12px;top:50%;transform:translateY(-50%);color:var(--muted);font:400 15px 'DM Mono',monospace;font-style:normal}
   .field input{width:100%;background:var(--input);border:1px solid var(--input-border);border-radius:10px;
     color:var(--text);font:500 17px 'DM Mono',monospace;padding:11px 52px 11px 28px;text-align:right;outline:none}
+  .pos{color:#4cc38a;font-weight:700}
+  .nega{color:#ff6b62;font-weight:700}
   .field.pct{display:grid;grid-template-columns:46px 1fr;gap:6px}
   .field.pct input{padding:11px 32px 11px 8px}
   .sgn{background:var(--input);border:1px solid var(--input-border);border-radius:10px;color:var(--muted);font:700 20px 'DM Mono',monospace;cursor:pointer;padding:0}
@@ -155,6 +157,7 @@
     </section>
 
     <button class="btn btn-tg" id="sendTg">✈️ Apri Telegram e invia</button>
+    <button class="btn btn-sec hidden" id="img">🖼️ Invia come immagine a colori</button>
     <div class="grid2">
       <button class="btn btn-sec" id="copy">Copia messaggio</button>
       <button class="btn btn-sec" id="reset">Azzera valori</button>
@@ -248,6 +251,7 @@
     $("form").classList.remove("hidden");
     $("modeLabel").textContent = m==="all" ? `Tutti i PDV (${LISTE.all.length})` : m==="mese" ? "📈 Classifica mese" : m==="delta" ? "⚡ Delta mese % live" : "I miei 6 PDV";
     $("search").classList.toggle("hidden", m==="mine");
+    $("img").classList.toggle("hidden", m!=="delta");
     $("rankWrap").classList.toggle("hidden", m==="mese" || m==="delta");
     $("hint").textContent = m==="mese"
       ? "Venduto del mese: scrivi 439,8 per € 439.800 oppure l'importo intero (439839)"
@@ -278,20 +282,74 @@
       else if(rank) m = pos<=3 ? medals[pos-1] : (mode==="all" ? `${pos}.` : "▪️");
       const star = (mode!=="mine" && PDV_MIEI.includes(x.p)) ? " ⭐" : "";
       const nome = (mode==="mese" || mode==="delta") ? `${pos}° ${x.p}` : x.p;
-      return `${m} ${nome}: ${mode==="delta" ? pct(x.v) : eur(x.v)}${star}`;
+      if(mode==="delta"){
+        const c = x.v>0 ? "🟢" : x.v<0 ? "🔴" : "⚪";      // Telegram non colora il testo: il colore lo dà il pallino
+        return `${pos<=3 ? m+" " : ""}${c} ${nome}: ${pct(x.v)}${star}`;
+      }
+      return `${m} ${nome}: ${eur(x.v)}${star}`;
     });
 
     const titolo = mode==="all" ? "📊 VENDUTO RETE PDV TRONY" : mode==="mese" ? "📈 CLASSIFICA MESE PDV TRONY" : mode==="delta" ? "⚡ DELTA MESE % LIVE PDV TRONY" : "📊 VENDUTO PDV TRONY DIEGO";
     let msg = `${titolo}\n📅 ${data} · 🕒 ore ${ora}\n\n${lines.join("\n") || "Nessun valore inserito"}`;
     const note = $("note").value.trim();
     if(note) msg += `\n\n📝 ${note}`;
-    return {msg, compilati};
+    return {msg, compilati, list};
+  }
+
+  // Anteprima: nel delta il nome del PDV è verde se positivo, rosso se negativo
+  function mostra(msg){
+    const el = $("preview"); el.textContent = "";
+    if(mode!=="delta"){ el.textContent = msg; return; }
+    msg.split("\n").forEach((riga,i) => {
+      if(i) el.append("\n");
+      const m = riga.match(/^(.*?(🟢|🔴) \d+° )(.+?: [+−][\d,]+%)(.*)$/u);
+      if(!m){ el.append(riga); return; }
+      const sp = document.createElement("span");
+      sp.className = m[2]==="🟢" ? "pos" : "nega"; sp.textContent = m[3];
+      el.append(m[1], sp, m[4]);
+    });
+  }
+
+  // Classifica delta come immagine JPG, con i nomi colorati
+  async function creaImmagine(){
+    const {list} = buildMessage(), {data, ora} = nowParts();
+    if(!list.length){ toast("Nessun valore inserito"); return; }
+    try{ await document.fonts.ready; }catch(e){}
+    const W=1080, RH=62, top=236, H=top+list.length*RH+40, F="'DM Sans',system-ui,-apple-system,sans-serif";
+    const cv=document.createElement("canvas"); cv.width=W; cv.height=H;
+    const c=cv.getContext("2d");
+    c.fillStyle="#0d0f14"; c.fillRect(0,0,W,H);
+    const g=c.createLinearGradient(0,0,W,0); g.addColorStop(0,"#b8860b"); g.addColorStop(.5,"#e8b84b"); g.addColorStop(1,"#c9971f");
+    c.fillStyle=g; c.fillRect(0,0,W,10);
+    c.fillStyle="#eef1f6"; c.font=`800 58px ${F}`; c.fillText("Delta mese % live",56,104);
+    c.fillStyle="#e8b84b"; c.font=`700 32px ${F}`; c.fillText("PDV Trony",56,154);
+    c.fillStyle="#8a93a6"; c.font=`500 28px ${F}`; c.fillText(`${data} · ore ${ora}`,56,198);
+    c.textBaseline="middle";
+    list.forEach((x,i) => {
+      const y=top+i*RH, m=y+RH/2, mio=PDV_MIEI.includes(x.p);
+      c.fillStyle = mio ? "#2b2616" : i%2 ? "#12151c" : "#161a22"; c.fillRect(40,y,W-80,RH-4);
+      if(mio){ c.fillStyle="#e8b84b"; c.fillRect(40,y,6,RH-4); }
+      c.textAlign="right"; c.fillStyle="#8a93a6"; c.font=`700 30px ${F}`; c.fillText(`${i+1}°`,122,m);
+      const col = x.v>0 ? "#4cc38a" : x.v<0 ? "#ff6b62" : "#eef1f6";
+      c.textAlign="left"; c.fillStyle=col; c.font=`700 34px ${F}`; c.fillText(x.p,150,m);
+      if(mio){ const w=c.measureText(x.p).width; c.fillStyle="#e8b84b"; c.font=`700 28px ${F}`; c.fillText("★",150+w+14,m); }
+      c.textAlign="right"; c.fillStyle=col; c.font=`700 34px ${F}`; c.fillText(pct(x.v),W-64,m);
+    });
+    const bin=atob(cv.toDataURL("image/jpeg",.93).split(",")[1]), u8=Uint8Array.from(bin,k=>k.charCodeAt(0));
+    const file=new File([u8],"Delta mese live.jpg",{type:"image/jpeg"});
+    const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+    if(isMobile && navigator.canShare && navigator.canShare({files:[file]})){
+      try{ await navigator.share({files:[file]}); return; }catch(e){ if(e.name==="AbortError") return; }
+    }
+    const a=document.createElement("a"); a.href=URL.createObjectURL(file); a.download=file.name;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),10000);
+    toast("Immagine scaricata");
   }
 
   function refresh(){
     if(!mode) return;
     const {msg, compilati} = buildMessage();
-    $("preview").textContent = msg;
+    mostra(msg);
     $("count").textContent = `Compilati ${compilati} di ${LISTE[mode].length}`;
     store.note = $("note").value; store.rank = $("rank").checked;
     save(store);
@@ -338,11 +396,13 @@
 
   $("sendTg").addEventListener("click", () => {
     const {msg} = buildMessage();                 // data e ora prese al momento dell'invio
-    $("preview").textContent = msg;
+    mostra(msg);
     const txt = encodeURIComponent(msg);
     const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
     window.location.href = isMobile ? "tg://msg?text=" + txt : "https://t.me/share/url?url=" + txt;
   });
+
+  $("img").addEventListener("click", creaImmagine);
 
   $("copy").addEventListener("click", async () => {
     const {msg} = buildMessage();
